@@ -1,6 +1,9 @@
 {
   "HeureRedemarrage": 23,
   "MaxUptimeDays": 3,
+  "PlageDebut": "08:00",
+  "PlageFin": "16:00",
+  "VerifierMaj": true,
   "LogoUrl": "https://raw.githubusercontent.com/PCaron007/DynamicReboot/refs/heads/main/production/logo.png",
   "TitreFR": "Redémarrage automatique à {HEURE}",
   "TitreEN": "Automatic restart at {HEURE}",
