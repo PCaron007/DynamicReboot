@@ -1,6 +1,6 @@
 {
   "HeureRedemarrage": 23,
-  "MaxUptimeDays": 3,
+  "MaxUptimeDays": 1,
   "PlageDebut": "13:00",
   "PlageFin": "16:00",
   "VerifierMaj": true,
