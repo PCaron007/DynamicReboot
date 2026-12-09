@@ -40,8 +40,8 @@ Si GitHub est injoignable, le script utilise les dernières copies gardées sur 
 Les postes lisent les fichiers à l'adresse :
 
 ```
-https://raw.githubusercontent.com/PCaron007/DynamicReboot/main/config.json
-https://raw.githubusercontent.com/PCaron007/DynamicReboot/main/logo.png
+[https://raw.githubusercontent.com/PCaron007/DynamicReboot/main/config.json](https://raw.githubusercontent.com/PCaron007/DynamicReboot/refs/heads/main/production/config.json)
+[https://raw.githubusercontent.com/PCaron007/DynamicReboot/main/](https://raw.githubusercontent.com/PCaron007/DynamicReboot/refs/heads/main/production/logo.png)
 ```
 
 > Le dépôt doit rester **public** pour que les postes puissent lire les fichiers sans authentification. N'y déposez rien de confidentiel.
