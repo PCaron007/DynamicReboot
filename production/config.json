@@ -1,5 +1,7 @@
 {
   "HeureRedemarrage": 23,
+  "MaxUptimeDays": 3,
+  "LogoUrl": "https://raw.githubusercontent.com/PCaron007/DynamicReboot/main/logo.png",
   "TitreFR": "Redémarrage automatique à {HEURE}",
   "TitreEN": "Automatic restart at {HEURE}",
   "MessageFR": "{RAISON} Votre poste redémarrera automatiquement à {HEURE}. Enregistrez votre travail avant cette heure.",
