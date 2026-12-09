@@ -1,0 +1,11 @@
+{
+  "HeureRedemarrage": 23,
+  "TitreFR": "Redémarrage automatique à {HEURE}",
+  "TitreEN": "Automatic restart at {HEURE}",
+  "MessageFR": "{RAISON} Votre poste redémarrera automatiquement à {HEURE}. Enregistrez votre travail avant cette heure.",
+  "MessageEN": "{RAISON} Your computer will restart automatically at {HEURE}. Please save your work before then.",
+  "RaisonMajFR": "Des mises à jour nécessitant un redémarrage sont en attente.",
+  "RaisonMajEN": "Updates requiring a restart are pending.",
+  "RaisonUptimeFR": "Ce poste n'a pas été redémarré depuis {JOURS} jours.",
+  "RaisonUptimeEN": "This computer has not been restarted for {JOURS} days."
+}
