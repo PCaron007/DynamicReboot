@@ -1,6 +1,7 @@
 # ==========================================================
 # REMEDIATION - Redemarrage conditionnel (notification toast)
 # A utiliser avec Detect_Reboot.ps1 (inchange)
+# Colonne Intune "Erreur de correction" : les erreurs (aussi dans C:\STFE-logs\AvisDRIC.log)
 # Contexte Intune : SYSTEM (ne PAS cocher "Executer avec les informations
 #                   d'identification de l'utilisateur connecte")
 # Exit 0 = Remediation reussie / Exit 1 = Remediation echouee
@@ -11,7 +12,8 @@
 #  2. Affiche un toast a l'usager (FR ou EN selon la langue de Windows),
 #     au maximum une fois par jour par usager. Bouton OK seulement.
 #
-# Configuration et logo : heberges sur GitHub (config.json et logo.png).
+# Configuration et logo : config.json heberge sur GitHub. L'adresse du logo
+#   est dans config.json (champ LogoUrl).
 #  - A chaque passage, le script les telecharge et les compare aux copies
 #    locales (C:\ProgramData\STFE\AvisDRIC). S'ils different, il les remplace.
 #  - GitHub injoignable : les copies locales sont utilisees.
@@ -31,9 +33,8 @@ $ScriptNom = "Redemarrage"
 
 # ================= GITHUB =================
 # Adresse "raw" du depot public (branche main)
-$GitHubBase = "https://raw.githubusercontent.com/PCaron007/DynamicReboot/main"
+$GitHubBase = "https://raw.githubusercontent.com/PCaron007/DynamicReboot/refs/heads/main/production"
 $UrlConfig  = "$GitHubBase/config.json"
-$UrlLogo    = "$GitHubBase/logo.png"
 
 # Valeurs par defaut : utilisees SEULEMENT si GitHub n'a jamais pu etre joint
 # sur ce poste. La configuration a modifier est config.json sur GitHub.
@@ -41,6 +42,11 @@ $UrlLogo    = "$GitHubBase/logo.png"
 #   {RAISON} = raison detectee, {JOURS} = jours depuis le dernier redemarrage
 $ConfigDefaut = [ordered]@{
     HeureRedemarrage = 23
+    MaxUptimeDays    = 4
+    PlageDebut       = "08:00"
+    PlageFin         = "16:00"
+    VerifierMaj      = $true
+    LogoUrl          = "$GitHubBase/logo.png"
     TitreFR          = "Redémarrage automatique à {HEURE}"
     TitreEN          = "Automatic restart at {HEURE}"
     MessageFR        = "{RAISON} Votre poste redémarrera automatiquement à {HEURE}. Enregistrez votre travail avant cette heure."
@@ -68,10 +74,12 @@ $Aujourdhui  = (Get-Date).ToString("yyyy-MM-dd")
 $Utf8SansBom = New-Object System.Text.UTF8Encoding($false)
 
 function Write-Log {
-    param([string]$Texte)
+    param([string]$Texte, [switch]$Erreur)
     $ligne = "{0} [{1}] {2}" -f (Get-Date).ToString("yyyy-MM-dd HH:mm:ss"), $ScriptNom, $Texte
     # Write-Host (et non Write-Output) pour ne pas polluer la valeur de retour des fonctions
     Write-Host $Texte
+    # Erreurs : aussi dans la colonne "Erreur de correction" d'Intune (stderr)
+    if ($Erreur) { [Console]::Error.WriteLine($Texte) }
     try { Add-Content -Path $LogFile -Value $ligne -Encoding UTF8 -ErrorAction Stop } catch {}
 }
 
@@ -139,9 +147,9 @@ function Sync-ConfigGitHub {
             $obj = $texte | ConvertFrom-Json -ErrorAction Stop
             $manquants = @($Requis | Where-Object { $null -eq $obj.$_ })
             if ($manquants.Count -eq 0) { $valide = $true }
-            else { Write-Log "AVERTISSEMENT - Config GitHub incomplete, champs manquants : $($manquants -join ', '). Copie locale conservee." }
+            else { Write-Log -Erreur "ERREUR - Config GitHub incomplete, champs manquants : $($manquants -join ', '). Copie locale conservee." }
         } catch {
-            Write-Log "AVERTISSEMENT - Config GitHub invalide (JSON) : $($_.Exception.Message). Copie locale conservee."
+            Write-Log -Erreur "ERREUR - Config GitHub invalide (JSON) : $($_.Exception.Message). Copie locale conservee."
         }
         if ($valide) {
             if (Set-FichierSiDifferent -Chemin $Chemin -Contenu $texte) {
@@ -158,22 +166,22 @@ function Sync-ConfigGitHub {
     return ([pscustomobject]$Defaut)
 }
 
-# Telecharge le logo depuis GitHub et remplace la copie locale s'il a change.
+# Telecharge le logo (adresse LogoUrl de config.json) et remplace la copie locale s'il a change.
 function Sync-LogoGitHub {
     param([string]$Url)
     $octets = Get-FichierGitHub $Url
     if (-not $octets) { return }
     # Verifie la signature PNG pour ne pas enregistrer une page d'erreur
     if ($octets.Length -lt 8 -or $octets[0] -ne 0x89 -or $octets[1] -ne 0x50 -or $octets[2] -ne 0x4E -or $octets[3] -ne 0x47) {
-        Write-Log "AVERTISSEMENT - Le fichier telecharge n'est pas un PNG, logo local conserve."
+        Write-Log -Erreur "ERREUR - Le fichier telecharge n'est pas un PNG, logo local conserve."
         return
     }
     $actuel = if (Test-Path $LogoPath) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($LogoPath)) } else { "" }
     if ($actuel -ne [Convert]::ToBase64String($octets)) {
         [System.IO.File]::WriteAllBytes($LogoPath, $octets)
-        Write-Log "Logo GitHub different de la copie locale : $LogoPath mis a jour."
+        Write-Log "Logo different de la copie locale ($Url) : $LogoPath mis a jour."
     } else {
-        Write-Log "Logo GitHub identique a la copie locale."
+        Write-Log "Logo identique a la copie locale."
     }
 }
 
@@ -281,9 +289,22 @@ function Show-ToastUsager {
     } | ConvertTo-Json
     [System.IO.File]::WriteAllText($ToastData, $donnees, $Utf8SansBom)
 
-    $nomTache = "STFE_AvisDRIC_Toast"
-    $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ToastScript`""
-    $action    = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arguments
+    $nomTache  = "STFE_AvisDRIC_Toast"
+    $argsPS    = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ToastScript`""
+
+    # Lanceur VBScript : demarre PowerShell sans aucune fenetre (evite le flash de console noire).
+    # Si VBScript n'est pas disponible sur le poste, PowerShell est lance directement.
+    $wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
+    $vbsDll  = Join-Path $env:SystemRoot "System32\vbscript.dll"
+    if ((Test-Path $wscript) -and (Test-Path $vbsDll)) {
+        $lanceur = Join-Path $BaseDir "LancerToast.vbs"
+        $cmd = "powershell.exe " + $argsPS.Replace('"', '""')
+        $contenuVbs = "Dim r`r`nr = CreateObject(""WScript.Shell"").Run(""$cmd"", 0, True)`r`nWScript.Quit r`r`n"
+        [void](Set-FichierSiDifferent -Chemin $lanceur -Contenu $contenuVbs -Encodage ([System.Text.Encoding]::ASCII))
+        $action = New-ScheduledTaskAction -Execute $wscript -Argument "//B //NoLogo `"$lanceur`""
+    } else {
+        $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $argsPS
+    }
     $principal = New-ScheduledTaskPrincipal -UserId $Usager -LogonType Interactive -RunLevel Limited
     $reglages  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 
@@ -302,7 +323,7 @@ function Show-ToastUsager {
     Unregister-ScheduledTask -TaskName $nomTache -Confirm:$false -ErrorAction SilentlyContinue
 
     if ($resultat -eq 0) { return $true }
-    Write-Log "AVERTISSEMENT - Le script de notification a retourne le code $resultat."
+    Write-Log -Erreur "ERREUR - Le script de notification a retourne le code $resultat."
     return $false
 }
 # ================= FIN DU MOTEUR COMMUN =================
@@ -326,6 +347,16 @@ if ($ref -and $boot -eq $ref) {
 '@
 
 function Test-MajEnAttente {
+    # Meme verification que Detect_Reboot.ps1 (module installe par la detection),
+    # avec le registre en secours si le module n'est pas disponible
+    if (Get-Module -ListAvailable -Name PSWindowsUpdate) {
+        try {
+            Import-Module PSWindowsUpdate -ErrorAction Stop
+            $s = Get-WURebootStatus -Silent
+            if ($s -is [bool]) { return $s }
+            return [bool]$s.RebootRequired
+        } catch {}
+    }
     $cles = @(
         "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
         "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"
@@ -338,9 +369,13 @@ function Test-MajEnAttente {
 try {
     Initialize-AvisDRIC
     $Cfg = Sync-ConfigGitHub -Url $UrlConfig -Chemin (Join-Path $BaseDir "config.json") -Defaut $ConfigDefaut -Requis @($ConfigDefaut.Keys)
-    Sync-LogoGitHub -Url $UrlLogo
+    if ($Cfg.LogoUrl -match '^https?://') {
+        Sync-LogoGitHub -Url $Cfg.LogoUrl
+    } else {
+        Write-Log -Erreur "ERREUR - LogoUrl absent ou invalide ('$($Cfg.LogoUrl)'), logo local conserve."
+    }
 } catch {
-    Write-Log "ERREUR - Initialisation impossible : $_"
+    Write-Log -Erreur "ERREUR - Initialisation impossible : $_"
     exit 1
 }
 
@@ -348,11 +383,47 @@ try {
 $Now        = Get-Date
 $heureCfg   = $Cfg.HeureRedemarrage -as [int]
 if ($null -eq $heureCfg -or $heureCfg -lt 0 -or $heureCfg -gt 23) {
-    Write-Log "AVERTISSEMENT - HeureRedemarrage invalide ('$($Cfg.HeureRedemarrage)'), 23 h utilisee."
+    Write-Log -Erreur "ERREUR - HeureRedemarrage invalide ('$($Cfg.HeureRedemarrage)'), 23 h utilisee."
     $heureCfg = 23
 }
 $RebootTime = Get-Date -Hour $heureCfg -Minute 0 -Second 0
 if ($Now -ge $RebootTime) { $RebootTime = $RebootTime.AddDays(1) }
+
+# ---------------- RAISON(S) DU REDEMARRAGE ----------------
+# Memes regles que Detect_Reboot.ps1 : mise a jour en attente et/ou uptime >= MaxUptimeDays
+$maxJours = $Cfg.MaxUptimeDays -as [int]
+if ($null -eq $maxJours -or $maxJours -lt 1) {
+    Write-Log -Erreur "ERREUR - MaxUptimeDays invalide ('$($Cfg.MaxUptimeDays)'), 3 jours utilises."
+    $maxJours = 3
+}
+$uptime  = ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalDays
+$jours   = [math]::Round($uptime)
+# VerifierMaj = false dans config.json -> seul l'uptime compte
+if ($Cfg.VerifierMaj -eq $false) {
+    $maj = $false
+    Write-Log "Verification des mises a jour desactivee (VerifierMaj = false)."
+} else {
+    $maj = Test-MajEnAttente
+}
+$depasse = ([math]::Round($uptime, 1) -ge $maxJours)
+
+$listeFR = @(); $listeEN = @(); $listeLog = @()
+if ($maj) {
+    $listeFR += $Cfg.RaisonMajFR; $listeEN += $Cfg.RaisonMajEN
+    $listeLog += "mise a jour Windows en attente"
+}
+if ($depasse) {
+    $listeFR += $Cfg.RaisonUptimeFR; $listeEN += $Cfg.RaisonUptimeEN
+    $listeLog += "uptime de $([math]::Round($uptime, 1)) jours (seuil : $maxJours)"
+}
+if (-not $maj -and -not $depasse) {
+    # La detection a vu une raison qui a disparu depuis : on garde le texte d'uptime
+    $listeFR += $Cfg.RaisonUptimeFR; $listeEN += $Cfg.RaisonUptimeEN
+    $listeLog += "aucune raison au moment de la remediation (uptime de $([math]::Round($uptime, 1)) jours)"
+}
+$raisFR = $listeFR -join " "
+$raisEN = $listeEN -join " "
+Write-Log "Raison(s) du redemarrage : $($listeLog -join ' + ')."
 
 # ---------------- PLANIFICATION DE LA TACHE ----------------
 if ($Test) {
@@ -386,7 +457,7 @@ if ($Test) {
             Write-Log "Tache de redemarrage planifiee pour $($RebootTime.ToString('yyyy-MM-dd HH:mm'))."
         }
     } catch {
-        Write-Log "ERREUR - Impossible de planifier le redemarrage : $_"
+        Write-Log -Erreur "ERREUR - Impossible de planifier le redemarrage : $_"
         exit 1
     }
 }
@@ -404,11 +475,7 @@ if (-not $Force -and -not $Test -and (Get-Etat $Usager $cleJour) -eq $Aujourdhui
     exit 0
 }
 
-$maj    = Test-MajEnAttente
 $heure  = $RebootTime.ToString("HH:mm")
-$jours  = [math]::Floor(((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalDays)
-$raisFR = if ($maj) { $Cfg.RaisonMajFR } else { $Cfg.RaisonUptimeFR }
-$raisEN = if ($maj) { $Cfg.RaisonMajEN } else { $Cfg.RaisonUptimeEN }
 
 function Remplir([string]$Texte, [string]$Raison) {
     $Texte -replace '\{RAISON\}', $Raison -replace '\{HEURE\}', $heure -replace '\{JOURS\}', $jours
@@ -424,10 +491,10 @@ try {
         Write-Log "MODE TEST - Toast affiche a $Usager (non compte dans la limite quotidienne)."
     } elseif ($ok) {
         Set-Etat $Usager $cleJour $Aujourdhui
-        Write-Log "Toast affiche a $Usager (redemarrage a $heure, uptime $jours jours)."
+        Write-Log "Toast affiche a $Usager (redemarrage a $heure)."
     }
 } catch {
-    Write-Log "AVERTISSEMENT - Erreur lors de l'affichage du toast : $_"
+    Write-Log -Erreur "ERREUR - Erreur lors de l'affichage du toast : $_"
 }
 
 exit 0
